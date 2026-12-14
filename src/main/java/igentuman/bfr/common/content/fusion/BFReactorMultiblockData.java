@@ -152,7 +152,10 @@ public class BFReactorMultiblockData extends MultiblockData {
     protected float targetReactivity = 0;
     protected float errorLevel = 0;
     protected float adjustment = 0;
-    protected int reactivityUpdateTicks = 10000;
+	protected int reactivityUpdateTicks = 40000;
+	protected float maxTargetDelta = 22f;
+	protected int minReactivityUpdateTicks = 1200;
+	private final Random random = new Random();
     protected int currentReactivityTick = 0;
     protected int adjustmentTicks = 100;
     protected float difficulty = 10;
@@ -281,7 +284,7 @@ public class BFReactorMultiblockData extends MultiblockData {
     protected void updateErrorLevel()
     {
         if(isBurning()) {
-            float shift = ((50 - getEfficiency()) * ((getKt() + 1) / 2)) * 0.0005f;
+            float shift = ((50 - getEfficiency()) * ((getKt() + 1) / 2)) * 0.0010f;
             if(shift > 0) {
                 shift = shift*(difficulty/10);
             }
@@ -325,27 +328,30 @@ public class BFReactorMultiblockData extends MultiblockData {
         markDirty();
     }
 
-    public int reactivityUpdateTicksScaled()
-    {
-        return (int) (( reactivityUpdateTicks / (getKt() + 0.25)) * (difficulty/10));
-    }
+	public int reactivityUpdateTicksScaled()
+	{
+		// Kt contribution capped at 3 so high plasma temps cannot shrink the interval indefinitely
+		float kt = Math.min(getKt(), 3f);
+		int scaled = (int) ((reactivityUpdateTicks / (kt + 0.25f)) * (difficulty / 10f));
+		return Math.max(minReactivityUpdateTicks, scaled);
+	}
 
     public void updateReactivity()
-    {
-        float low = 0f;
-        float high = 100f;
-        currentReactivityTick++;
-        if(reactivityUpdateTicksScaled() < currentReactivityTick) {
-            currentReactivityTick = 0;
-            float currentTarget = getTargetReactivity();
-            // Limit maximum change to 75% relative to the current target reactivity
-            float maxDelta = 75f;
-            float newLow = Math.max(low, currentTarget - maxDelta);
-            float newHigh = Math.min(high, currentTarget + maxDelta);
-            setTargetReactivity(newLow + new Random().nextFloat() * (newHigh - newLow));
-            setCurrentReactivity((low + new Random().nextFloat() * (high - low) + currentReactivity*3)/4);
-        }
-    }
+	{
+		float low = 0f;
+		float high = 100f;
+		currentReactivityTick++;
+		if (reactivityUpdateTicksScaled() < currentReactivityTick) {
+			currentReactivityTick = 0;
+			// Random walk: each re-roll moves the target by at most maxTargetDelta, and successive
+			// moves partially cancel instead of re-rolling a whole 150-point band.
+			float delta = (random.nextFloat() * 2f - 1f) * maxTargetDelta;
+			setTargetReactivity(Mth.clamp(getTargetReactivity() + delta, low, high));
+			// Ease actual reactivity toward the new target rather than teleporting it across the
+			// full range, keeping the target/current gap small enough to stay efficient.
+			setCurrentReactivity(Mth.clamp(currentReactivity + (getTargetReactivity() - currentReactivity) * 0.25f, low, high));
+		}
+	}
 
     @ComputerMethod(nameOverride = "adjustReactivity")
     public void computerAdjustReactivity(float val) throws ComputerException {
